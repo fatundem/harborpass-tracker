@@ -89,58 +89,134 @@ function OGCard({ company, onClick, selected }) {
   );
 }
 
-function OGDetailPanel({ company, onClose }) {
+function OGDetailPanel({ company, onClose, token, onSaved }) {
   if (!company) return null;
-  const c = OG_COLORS[company.stage] || OG_COLORS.identified;
-  const idx = OG_STAGE_IDX[company.stage] ?? 0;
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({
+    stage:         company.stage,
+    probability:   company.probability,
+    next_action:   company.next_action  || "",
+    notes:         company.notes        || "",
+  });
+  const [saving, setSaving]   = useState(false);
+  const [error, setError]     = useState(null);
+
+  const c   = OG_COLORS[editing ? form.stage : company.stage] || OG_COLORS.identified;
+  const idx = OG_STAGE_IDX[editing ? form.stage : company.stage] ?? 0;
+
+  function set(k,v){ setForm(f=>({...f,[k]:v})); }
+
+  async function handleSave() {
+    setSaving(true); setError(null);
+    try {
+      await sbFetch(`/rest/v1/og_pipeline?id=eq.${company.id}`, {
+        method:"PATCH",
+        headers:{ Prefer:"return=minimal" },
+        body: JSON.stringify({ ...form, probability: parseInt(form.probability)||0, last_update: new Date().toISOString().split("T")[0] }),
+      }, token);
+      onSaved();
+      setEditing(false);
+    } catch(e) { setError(e.message); }
+    finally { setSaving(false); }
+  }
+
+  function handleCancel() {
+    setForm({ stage:company.stage, probability:company.probability, next_action:company.next_action||"", notes:company.notes||"" });
+    setEditing(false); setError(null);
+  }
+
+  const iStyle = { ...inputStyle, width:"100%", color:"#f0f0f0", padding:"8px 10px", fontFamily:"'DM Sans',sans-serif", fontSize:12 };
+  const lStyle = { fontSize:10, color:"#4a3a10", fontFamily:"'DM Mono',monospace", letterSpacing:"0.07em", display:"block", marginBottom:5 };
+
   return (
     <div style={{ background:"#0a0a06", border:`1px solid ${c.accent}55`, borderRadius:10, padding:28, position:"sticky", top:80, boxShadow:`0 0 40px ${c.accent}22` }}>
+
+      {/* Header */}
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:20 }}>
         <div>
           <div style={{ fontSize:22, fontWeight:700, color:"#f0f0f0" }}>{company.name}</div>
           <div style={{ fontSize:11, color:"#5a4a20", marginTop:3, fontFamily:"'DM Mono',monospace" }}>{company.segment}</div>
         </div>
-        <button onClick={onClose} style={{ background:"none", border:"none", color:"#444", cursor:"pointer", fontSize:20, padding:0 }}>✕</button>
+        <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+          {!editing && (
+            <button onClick={()=>setEditing(true)} style={{ background:"#1a1400", border:"1px solid #3a2a00", borderRadius:6, color:"#c8901a", padding:"5px 12px", fontSize:11, cursor:"pointer", fontFamily:"'DM Mono',monospace" }}>
+              ✏️ Edit
+            </button>
+          )}
+          <button onClick={onClose} style={{ background:"none", border:"none", color:"#444", cursor:"pointer", fontSize:20, padding:0 }}>✕</button>
+        </div>
       </div>
-      <div style={{ marginBottom:16 }}><OGStageChip stage={company.stage} /></div>
-      {company.notes && (
-        <div style={{ fontSize:12, color:"#888", lineHeight:1.6, marginBottom:20, background:"#111108", borderRadius:6, padding:"10px 12px", border:"1px solid #1e1e10" }}>
-          {company.notes}
+
+      {/* View mode */}
+      {!editing && (
+        <>
+          <div style={{ marginBottom:16 }}><OGStageChip stage={company.stage}/></div>
+          {company.notes && (
+            <div style={{ fontSize:12, color:"#888", lineHeight:1.6, marginBottom:20, background:"#111108", borderRadius:6, padding:"10px 12px", border:"1px solid #1e1e10" }}>
+              {company.notes}
+            </div>
+          )}
+          <div style={{ marginBottom:20 }}>
+            <div style={{ fontSize:10, color:"#4a3a10", fontFamily:"'DM Mono',monospace", marginBottom:10, letterSpacing:"0.08em" }}>ACTIVATION STAGES</div>
+            {OG_STAGES.map((s,i) => { const done=i<idx,active=i===idx; return (
+              <div key={s.id} style={{ display:"flex", alignItems:"center", marginBottom:7 }}>
+                <div style={{ width:20, height:20, borderRadius:"50%", flexShrink:0, border:active?`2px solid ${c.text}`:done?"2px solid #3a4a1a":"2px solid #1e1e10", background:active?c.accent+"55":done?"#1a2a0a":"#111108", display:"flex", alignItems:"center", justifyContent:"center", fontSize:9, color:done?"#80c040":active?c.text:"#333", fontWeight:700, marginRight:10 }}>
+                  {done?"✓":i+1}
+                </div>
+                <div style={{ flex:1 }}>
+                  <div style={{ fontSize:12, fontWeight:active?700:400, color:active?c.text:done?"#4a4a3a":"#333" }}>{s.label}</div>
+                  {active && <div style={{ fontSize:10, color:"#555", marginTop:1 }}>{s.desc}</div>}
+                </div>
+              </div>
+            ); })}
+          </div>
+          <div style={{ borderTop:"1px solid #1a1a10", paddingTop:16 }}>
+            {[
+              ["PAIN HYPOTHESIS",    company.pain_hypothesis],
+              ["FIRST TRANSACTION",  company.first_transaction],
+              ["PROBABILITY",        `${company.probability}%`],
+              ["RELATIONSHIP OWNER", company.relationship_owner],
+              ["INTRO SOURCE",       company.intro_source],
+              ["NEXT ACTION",        company.next_action],
+              ["LAST UPDATE",        company.last_update],
+            ].filter(([,v])=>v).map(([k,v])=>(
+              <div key={k} style={{ display:"flex", justifyContent:"space-between", marginBottom:8, gap:8 }}>
+                <span style={{ fontSize:10, color:"#4a3a10", fontFamily:"'DM Mono',monospace", letterSpacing:"0.06em", flexShrink:0 }}>{k}</span>
+                <span style={{ fontSize:11, color:k==="PROBABILITY"?PROB_COLOR(company.probability):"#888", fontFamily:"'DM Mono',monospace", textAlign:"right" }}>{v}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Edit mode */}
+      {editing && (
+        <div>
+          <div style={{ marginBottom:14 }}>
+            <label style={lStyle}>STAGE</label>
+            <select style={{ ...iStyle, cursor:"pointer" }} value={form.stage} onChange={e=>set("stage",e.target.value)}>
+              {OG_STAGES.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+          </div>
+          <div style={{ marginBottom:14 }}>
+            <label style={lStyle}>PROBABILITY (%)</label>
+            <input style={iStyle} type="number" min="0" max="100" value={form.probability} onChange={e=>set("probability",e.target.value)}/>
+          </div>
+          <div style={{ marginBottom:14 }}>
+            <label style={lStyle}>NEXT ACTION</label>
+            <input style={iStyle} placeholder="e.g. Book discovery call" value={form.next_action} onChange={e=>set("next_action",e.target.value)}/>
+          </div>
+          <div style={{ marginBottom:20 }}>
+            <label style={lStyle}>NOTES</label>
+            <textarea style={{ ...iStyle, resize:"vertical", minHeight:90 }} value={form.notes} onChange={e=>set("notes",e.target.value)}/>
+          </div>
+          {error && <div style={{ background:"#1a0808", border:"1px solid #5a1a1a", borderRadius:6, padding:"8px 12px", marginBottom:14, fontSize:11, color:"#f55", fontFamily:"'DM Mono',monospace" }}>{error}</div>}
+          <div style={{ display:"flex", gap:8 }}>
+            <button onClick={handleCancel} style={{ flex:1, background:"transparent", border:"1px solid #2a1a00", borderRadius:6, color:"#555", padding:"9px 0", fontSize:12, cursor:"pointer" }}>Cancel</button>
+            <button onClick={handleSave} disabled={saving} style={{ flex:2, background:saving?"#2a1a00":"#5a3a00", border:"none", borderRadius:6, color:"#c8901a", padding:"9px 0", fontSize:12, fontWeight:600, cursor:saving?"not-allowed":"pointer" }}>{saving?"Saving...":"Save changes"}</button>
+          </div>
         </div>
       )}
-      <div style={{ marginBottom:20 }}>
-        <div style={{ fontSize:10, color:"#4a3a10", fontFamily:"'DM Mono',monospace", marginBottom:10, letterSpacing:"0.08em" }}>ACTIVATION STAGES</div>
-        {OG_STAGES.map((s, i) => {
-          const done = i < idx, active = i === idx;
-          return (
-            <div key={s.id} style={{ display:"flex", alignItems:"center", marginBottom:7 }}>
-              <div style={{ width:20, height:20, borderRadius:"50%", flexShrink:0, border:active?`2px solid ${c.text}`:done?"2px solid #3a4a1a":"2px solid #1e1e10", background:active?c.accent+"55":done?"#1a2a0a":"#111108", display:"flex", alignItems:"center", justifyContent:"center", fontSize:9, color:done?"#80c040":active?c.text:"#333", fontWeight:700, marginRight:10 }}>
-                {done ? "✓" : i + 1}
-              </div>
-              <div style={{ flex:1 }}>
-                <div style={{ fontSize:12, fontWeight:active?700:400, color:active?c.text:done?"#4a4a3a":"#333" }}>{s.label}</div>
-                {active && <div style={{ fontSize:10, color:"#555", marginTop:1 }}>{s.desc}</div>}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div style={{ borderTop:"1px solid #1a1a10", paddingTop:16 }}>
-        {[
-          ["PAIN HYPOTHESIS",    company.pain_hypothesis],
-          ["FIRST TRANSACTION",  company.first_transaction],
-          ["PROBABILITY",        `${company.probability}%`],
-          ["RELATIONSHIP OWNER", company.relationship_owner],
-          ["INTRO SOURCE",       company.intro_source],
-          ["NEXT ACTION",        company.next_action],
-          ["LAST UPDATE",        company.last_update],
-        ].filter(([,v]) => v).map(([k, v]) => (
-          <div key={k} style={{ display:"flex", justifyContent:"space-between", marginBottom:8, gap:8 }}>
-            <span style={{ fontSize:10, color:"#4a3a10", fontFamily:"'DM Mono',monospace", letterSpacing:"0.06em", flexShrink:0 }}>{k}</span>
-            <span style={{ fontSize:11, color:k==="PROBABILITY"?PROB_COLOR(company.probability):"#888", fontFamily:"'DM Mono',monospace", textAlign:"right" }}>{v}</span>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
@@ -261,7 +337,14 @@ export default function OGPipelinePage({ token }) {
     <div style={{ padding:"24px 32px" }}>
       {showAdd && <AddOGModal token={token} onClose={() => setShowAdd(false)} onAdded={load} />}
 
-    
+      {usingSample && (
+        <div style={{ background:"#1a1400", border:"1px solid #3a2a00", borderRadius:8, padding:"12px 16px", marginBottom:20, fontSize:11, color:"#c8901a" }}>
+          <span style={{ fontWeight:700 }}>Sample data from Energy Desk</span> — To persist changes, create the <span style={{ fontFamily:"'DM Mono',monospace" }}>og_pipeline</span> table in Supabase:
+          <div style={{ marginTop:8, fontFamily:"'DM Mono',monospace", fontSize:10, color:"#7a5a10", background:"#111008", padding:"8px 10px", borderRadius:4, lineHeight:1.8 }}>
+            CREATE TABLE og_pipeline (id SERIAL PRIMARY KEY, name TEXT, segment TEXT, relationship_owner TEXT, intro_source TEXT, pain_hypothesis TEXT, first_transaction TEXT, probability INT DEFAULT 50, next_action TEXT, stage TEXT DEFAULT 'identified', notes TEXT, last_update TEXT);
+          </div>
+        </div>
+      )}
 
       {/* Stats */}
       <div style={{ display:"flex", gap:12, marginBottom:24, flexWrap:"wrap" }}>
@@ -327,7 +410,12 @@ export default function OGPipelinePage({ token }) {
         </div>
         {selected && (
           <div style={{ width:320, flexShrink:0 }}>
-            <OGDetailPanel company={selected} onClose={() => setSelected(null)} />
+            <OGDetailPanel
+              company={companies.find(c=>c.id===selected.id)||selected}
+              onClose={() => setSelected(null)}
+              token={token}
+              onSaved={async () => { await load(); }}
+            />
           </div>
         )}
       </div>
