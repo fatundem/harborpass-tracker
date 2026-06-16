@@ -21,7 +21,9 @@ export async function sbFetch(path, options = {}, token) {
     const t = await res.text();
     throw new Error(`${res.status}: ${t}`);
   }
-  return res.status === 204 ? null : res.json();
+  const text = await res.text();
+return text ? JSON.parse(text) : null;
+
 }
 
 export const inputStyle = {
